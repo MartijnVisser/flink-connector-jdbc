@@ -43,6 +43,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -86,39 +87,58 @@ abstract class BaseJdbcWriterTest implements DerbyTestBase {
 
     protected abstract JdbcConnectionProvider getConnectionProvider();
 
+    protected TestingInitContext initContext;
+    protected JdbcOutputSerializer<BooksTable.BookEntry> outputSerializer;
+    protected JdbcQueryStatement<BooksTable.BookEntry> queryStatement;
+
     @BeforeEach
     void init() throws Exception {
-        this.sinkWriter = createWriter(getConnectionProvider(), getExecutionOptions());
+        TaskInfo taskInfo = new TestingTaskInfo("test_task", 4, 1, 4, 0, "test_subTask", "id");
+        initContext =
+                new TestingInitContext(
+                        JobID.fromHexString(JOBID), "test_jobName", taskInfo, bookSerializer());
+        outputSerializer = JdbcOutputSerializer.of(bookSerializer());
+        queryStatement =
+                new SimpleJdbcQueryStatement<>(
+                        TEST_TABLE.getInsertIntoQuery(), TEST_TABLE.getStatementBuilder());
+        sinkWriter = createWriter(getConnectionProvider(), getExecutionOptions());
+    }
+
+    /** The serializer of the books the tests write. */
+    protected static TypeSerializer<BooksTable.BookEntry> bookSerializer() {
+        return JdbcTestBase.getSerializer(TypeInformation.of(BooksTable.BookEntry.class), false);
     }
 
     protected JdbcWriter<BooksTable.BookEntry> createWriter(
             JdbcConnectionProvider connectionProvider, JdbcExecutionOptions executionOptions)
             throws Exception {
-        TaskInfo taskInfo = new TestingTaskInfo("test_task", 4, 1, 4, 0, "test_subTask", "id");
-        TypeSerializer<BooksTable.BookEntry> serializer =
-                JdbcTestBase.getSerializer(TypeInformation.of(BooksTable.BookEntry.class), false);
-        WriterInitContext sinkContext =
-                new TestingInitContext(
-                        JobID.fromHexString(JOBID), "test_jobName", taskInfo, serializer);
+        return createWriter(
+                connectionProvider, executionOptions, Collections.emptyList(), initContext);
+    }
 
-        JdbcOutputSerializer<BooksTable.BookEntry> outputSerializer =
-                JdbcOutputSerializer.of(serializer);
+    protected JdbcWriter<BooksTable.BookEntry> createWriter(
+            Collection<JdbcWriterState> recoveredState, WriterInitContext context)
+            throws Exception {
+        return createWriter(
+                getConnectionProvider(), getExecutionOptions(), recoveredState, context);
+    }
 
-        JdbcQueryStatement<BooksTable.BookEntry> queryStatement =
-                new SimpleJdbcQueryStatement<>(
-                        TEST_TABLE.getInsertIntoQuery(), TEST_TABLE.getStatementBuilder());
-
-        JdbcWriter<BooksTable.BookEntry> writer =
-                new JdbcWriter<>(
-                        connectionProvider,
-                        executionOptions,
-                        getExactlyOnceOptions(),
-                        queryStatement,
-                        outputSerializer,
-                        getDeliveryGuarantee(),
-                        Collections.emptyList(),
-                        sinkContext);
-        return writer;
+    /** A writer with this test's delivery guarantee, built the way {@code JdbcSink} builds it. */
+    private JdbcWriter<BooksTable.BookEntry> createWriter(
+            JdbcConnectionProvider connectionProvider,
+            JdbcExecutionOptions executionOptions,
+            Collection<JdbcWriterState> recoveredState,
+            WriterInitContext context)
+            throws Exception {
+        return new JdbcWriter<>(
+                connectionProvider,
+                executionOptions,
+                getExactlyOnceOptions(),
+                queryStatement,
+                outputSerializer,
+                getDeliveryGuarantee(),
+                recoveredState,
+                context);
     }
 
     @AfterEach
